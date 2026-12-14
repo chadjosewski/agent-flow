@@ -105,7 +105,7 @@ process.stdin.on('end', () => {
   /** `caret` is an argument with ^ in it: cmd treats a bare ^ as its escape
    *  character, so from PowerShell (which only quotes arguments with spaces)
    *  it must contain a space to survive, exactly as with npm's codex.cmd. */
-  function checks(run: Run, caret = 'x^y', baseEnv = env) {
+  function checks(run: Run, caret = 'x^y', baseEnv = env, allowStdinBom = false) {
     assert.deepEqual(parse(run(['-m', 'o3', 'make it 100% wide', caret, 'a & b'])).argv,
       ['--no-daemon', '-m', 'o3', 'make it 100% wide', caret, 'a & b'])
     assert.deepEqual(parse(run(['resume', '--last'])).argv, ['--no-daemon', 'resume', '--last'])
@@ -117,7 +117,8 @@ process.stdin.on('end', () => {
     // Piped input and the exit code come through.
     const piped = parse(run(['exec', '-'], { input: 'hello\n', env: { ...baseEnv, FAKE_EXIT: '7' } }))
     assert.deepEqual(piped.argv, ['--no-daemon', 'exec', '-'])
-    assert.match(piped.stdin, /^hello\r?\n$/)
+    // Windows PowerShell can prefix native-command input with a UTF-8 BOM.
+    assert.match(piped.stdin, allowStdinBom ? /^\uFEFF?hello\r?\n$/ : /^hello\r?\n$/)
     assert.equal(piped.status, 7)
   }
 
@@ -152,7 +153,7 @@ process.stdin.on('end', () => {
   for (const host of ['powershell.exe', ...(hasPwsh ? ['pwsh'] : [])]) {
     it(`PowerShell wrapper (${host}): prompt text reaches codex as an argument`, { skip: !isWindows && 'Windows only' }, () => {
       const run = powershell(host, 'Bypass', psEnv)
-      checks(run, 'x^y', psEnv)
+      checks(run, 'x^y', psEnv, host === 'powershell.exe')
       // Through cmd's parser this created the file and expanded the variable.
       const marker = path.join(root, `INJECTED-${host}.txt`)
       const injection = `q "&type nul>${marker}&rem "`
@@ -171,7 +172,7 @@ process.stdin.on('end', () => {
 
   it('PowerShell falls back to codex.cmd when scripts are blocked', { skip: !isWindows && 'Windows only' }, () => {
     // No .ps1 in this wrapper directory, as when the policy check failed.
-    checks(powershell('powershell.exe', 'Restricted', env), 'raise x^y to 2')
+    checks(powershell('powershell.exe', 'Restricted', env), 'raise x^y to 2', env, true)
   })
 
   it('tells whether PowerShell runs scripts, and cleans up its probe', { skip: !isWindows && 'Windows only' }, async () => {
